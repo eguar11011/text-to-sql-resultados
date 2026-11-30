@@ -1,0 +1,45 @@
+{
+  "relevance_checkpoint": "checkpoint-epoch-2",
+  "roles_checkpoint": "checkpoint-epoch-2",
+  "relevance_threshold": 0.9,
+  "role_thresholds": {
+    "SELECT": 0.65,
+    "WHERE": 0.75,
+    "JOIN": 0.25,
+    "FROM": 0.075,
+    "GROUP_BY": 0.725,
+    "HAVING": 0.42499999999999993,
+    "ORDER_BY": 0.44999999999999996
+  },
+  "max_tables": 8,
+  "max_predicted_columns": 24,
+  "splits": {
+    "validation": {
+      "questions": 2568,
+      "annotated_questions": 2568,
+      "candidate_elements": 157061,
+      "selected_elements": 18169,
+      "candidate_reduction": 0.8843188315367915,
+      "selection_precision": 0.6014640321426605,
+      "selection_recall": 0.7651589413247444
+    },
+    "test": {
+      "questions": 1432,
+      "annotated_questions": 1428,
+      "candidate_elements": 82091,
+      "selected_elements": 10424,
+      "candidate_reduction": 0.8730189667564044,
+      "selection_precision": 0.6348611511482656,
+      "selection_recall": 0.701677994902294
+    },
+    "test_transfer": {
+      "questions": 80,
+      "annotated_questions": 80,
+      "candidate_elements": 164240,
+      "selected_elements": 1359,
+      "candidate_reduction": 0.9917255236239649,
+      "selection_precision": 0.28108903605592345,
+      "selection_recall": 0.41931942919868276
+    }
+  }
+}
