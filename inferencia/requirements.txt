@@ -1,4 +1,5 @@
-# Instalar PyTorch CUDA 13 por separado con el índice oficial de PyTorch.
+# El entorno de inferencia utilizó PyTorch con CUDA 13.2. El apéndice de README.md documenta su instalación.
+# Solo la evaluación de Catastro en PostgreSQL requiere psycopg[binary]==3.3.9 (instalación en el apéndice).
 numpy==2.2.6
 pandas==2.3.3
 pyarrow==22.0.0

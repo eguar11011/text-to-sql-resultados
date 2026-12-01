@@ -1,28 +1,7 @@
-# Inferencia y evaluación Text-to-SQL
+# Evaluación de tres modelos Text-to-SQL con el esquema completo
 
-La carpeta [inferencia](inferencia/) reúne el código, los insumos, los registros y los resultados de las corridas con esquema completo y reducido. El [notebook de metodología](inferencia/metodologia_inferencia.ipynb) documenta la máquina, los modelos, los scripts y los comandos utilizados.
+Evalué la exactitud de las consultas SQL de Qwen Coder, Qwen Instruct y Aya Expanse en las mismas 2.648 preguntas. En cada entrada incluí la pregunta, el dialecto SQL y el esquema completo de la base. Reservé la consulta de referencia para evaluar la respuesta. [Metodología y condiciones de reproducción](inferencia/README.md)
 
-| Contenido | Ubicación |
-| --- | --- |
-| Notebooks para preparar y ejecutar la inferencia | [notebooks/ejecucion](inferencia/notebooks/ejecucion/) |
-| Análisis de predicciones, comparación de escenarios y análisis de mBERT | [notebooks/analisis](inferencia/notebooks/analisis/) |
-| Predicciones y manifiestos con esquema completo | [resultados_inferencia](inferencia/resultados_inferencia/) |
-| Predicciones y manifiestos con esquema reducido | [resultados_inferencia_schema_linking](inferencia/resultados_inferencia_schema_linking/) |
-| Esquemas exportados y predicciones del selector mBERT | [schema_linking/resultados](inferencia/schema_linking/resultados/) |
-| Informe en Word, métricas, detalle por consulta y scripts de evaluación | [evaluacion_text_to_sql](inferencia/evaluacion_text_to_sql/) |
-| Lanzador y registros de las corridas | [registros](inferencia/registros/) |
-| Código de inferencia tal como se usó en cada escenario | [Esquema completo](inferencia/versiones/esquema_completo/inferir.py) · [Esquema reducido](inferencia/inferir.py) |
+En Spider y BIRD medí la exactitud por ejecución. Para cada pregunta cuya consulta de referencia pudo ejecutarse, comprobé si la predicción devolvía el mismo resultado. Qwen Coder obtuvo la mayor exactitud entre los tres modelos en ambas particiones. Acertó en 781 de las 1.034 preguntas evaluables de Spider (75,5 %) y en 498 de las 1.530 de BIRD (32,5 %). [Resultados, criterios de evaluación y análisis de errores](inferencia/evaluacion_text_to_sql/analisis.md)
 
-Qwen2.5-Coder-7B-Instruct, Qwen2.5-7B-Instruct y Aya Expanse 8B procesaron Spider y BIRD en validación y Catastro en transferencia. Cada escenario guarda 7.944 registros. Con esquema completo, 80 registros de Aya Expanse en Catastro corresponden a exclusiones por longitud de contexto.
-
-## Abrir los notebooks y revisar los resultados
-
-Los notebooks de metodología y análisis tienen sus salidas guardadas. Para volver a ejecutarlos en Jupyter, instala las dependencias desde la carpeta `inferencia/`.
-
-~~~bash
-python -m pip install -r requirements.txt matplotlib jupyterlab
-~~~
-
-Para generar SQL, usa un entorno con PyTorch y CUDA compatibles con la GPU, y acceso a las revisiones de Hugging Face indicadas en [modelos.json](inferencia/modelos.json). Los comandos del notebook de metodología guardan las nuevas corridas en `pruebas_inferencia/`.
-
-La evaluación por ejecución requiere los archivos SQLite de Spider y BIRD, organizados como `SPIDER/<db_id>.sqlite` y `BIRD/<db_id>.sqlite`. La evaluación estática de Catastro ya está guardada en los CSV. La generación del informe en Word usa Pandoc. [Informe final](inferencia/evaluacion_text_to_sql/informe.docx)
+En Catastro ejecuté las 80 consultas de referencia sobre PostgreSQL/PostGIS. De las consultas de Qwen Coder, 57 se ejecutaron y ninguna devolvió el resultado de referencia. De las de Qwen Instruct, 28 se ejecutaron y una coincidió (1,25 %). En ese caso ambas consultas devolvieron cero filas. Aya Expanse quedó fuera por longitud de contexto en las 80 preguntas. [Resultados de Catastro](inferencia/evaluacion_text_to_sql/analisis.md#catastro) · [Predicciones originales](inferencia/resultados_inferencia/) · [Cuaderno de análisis](inferencia/notebooks/analisis/resultados_inferencia.ipynb)

@@ -1,4 +1,4 @@
-"""Genera SQL y guarda las predicciones por modelo."""
+"""Genera SQL con el esquema completo y guarda las predicciones por modelo."""
 from __future__ import annotations
 
 import argparse
@@ -77,24 +77,6 @@ def select_data(args):
     return jobs
 
 
-def load_linked_schemas(path, jobs):
-    linked_schemas = read_json(path)
-    if not isinstance(linked_schemas, dict):
-        raise ValueError(f"Se esperaba un objeto JSON con esquemas de texto por example_id: {path}")
-
-    invalid_ids = []
-    for _, _, rows, _, _, _ in jobs:
-        for row in rows:
-            example_id = row["example_id"]
-            schema = linked_schemas.get(example_id)
-            if not isinstance(schema, str) or not schema.strip():
-                invalid_ids.append(example_id)
-    if invalid_ids:
-        examples = ", ".join(invalid_ids[:5])
-        raise ValueError(f"Falta un esquema de texto válido para {len(invalid_ids)} preguntas en {path}: {examples}")
-    return linked_schemas
-
-
 class Generator:
     def __init__(self, spec):
         import torch
@@ -140,14 +122,10 @@ class Generator:
         return self.tokenizer.decode(new_tokens, skip_special_tokens=True), len(new_tokens)
 
 
-def generate_partition(generator, alias, job, args, runtime, *, linked_schemas=None):
+def generate_partition(generator, alias, job, args, runtime):
     from filelock import FileLock
 
     source, split, rows, total, schemas, use_evidence = job
-    schema_linking = linked_schemas is not None
-    schema_key = "example_id" if schema_linking else "schema_id"
-    if schema_linking:
-        schemas = {row["example_id"]: linked_schemas[row["example_id"]] for row in rows}
     context = min(args.context_limit, generator.context)
     if args.max_new_tokens >= context:
         raise ValueError(f"La reserva de salida debe ser menor que el contexto de {alias} ({context}).")
@@ -163,8 +141,6 @@ def generate_partition(generator, alias, job, args, runtime, *, linked_schemas=N
         "context_limit": context, "max_new_tokens": args.max_new_tokens,
         "batch_size": 1, "do_sample": False, "seed": SEED,
     }
-    if schema_linking:
-        manifest["schema_mode"] = "linked"
     run_id = digest(manifest)
     manifest["run_id"] = run_id
     run = args.output / alias / f"{source.lower()}_{split}_{run_id[:16]}"
@@ -181,20 +157,18 @@ def generate_partition(generator, alias, job, args, runtime, *, linked_schemas=N
         with (run / "predictions.jsonl").open("a", encoding="utf-8", newline="\n") as journal:
             for index, row in enumerate(rows, 1):
                 if row["example_id"] not in completed:
-                    record = generate_row(generator, row, schemas[row[schema_key]], context,
-                                          args.max_new_tokens, schema_linking=schema_linking)
+                    record = generate_row(generator, row, schemas[row["schema_id"]], context,
+                                          args.max_new_tokens)
                     record.update(run_id=run_id, model_id=generator.model_id, revision=generator.revision)
                     journal.write(canonical_json(record) + "\n")
                     journal.flush()
                     os.fsync(journal.fileno())
                 if index % 25 == 0 or index == len(rows):
                     print(f"{alias} | {source}/{split} | {index}/{len(rows)}", flush=True)
-    return run
 
 
-def generate_row(generator, row, schema, context, max_new_tokens, *, schema_linking=False):
-    messages = messages_for(row["question"], row["dialect"], schema, row.get("evidence"),
-                            schema_linking=schema_linking)
+def generate_row(generator, row, schema, context, max_new_tokens):
+    messages = messages_for(row["question"], row["dialect"], schema, row.get("evidence"))
     ids = generator.tokenize(messages)
     count = len(ids)
     record = {**row, "input_tokens": count, "output_tokens": 0, "generation_seconds": None,
@@ -219,19 +193,10 @@ def generate_row(generator, row, schema, context, max_new_tokens, *, schema_link
     return record
 
 
-def run_model(alias, settings, jobs, args, runtime, *, linked_schemas=None):
+def run_model(alias, settings, jobs, args, runtime):
     generator = Generator(settings)
     for job in jobs:
-        generate_partition(generator, alias, job, args, runtime, linked_schemas=linked_schemas)
-
-
-def generation_runtime():
-    runtime = check_gpu()
-    runtime["packages"] = {name: metadata.version(name) for name in (
-        "transformers", "accelerate", "huggingface-hub", "tokenizers", "safetensors",
-        "pandas", "numpy", "pyarrow", "sqlglot",
-    )}
-    return runtime
+        generate_partition(generator, alias, job, args, runtime)
 
 
 def main():
@@ -239,8 +204,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--master", type=Path, default=Path("master_dataset.parquet"))
     parser.add_argument("--schemas", type=Path, default=Path("schemas.json"))
-    parser.add_argument("--schema-linking-json", type=Path,
-                        help="JSON con un esquema reducido de texto por example_id.")
     parser.add_argument("--output", type=Path, default=Path("resultados_inferencia"))
     parser.add_argument("--model", choices=[*models, "all"], default="qwen-coder")
     parser.add_argument("--dataset", type=str.upper, choices=[*PARTITIONS, "ALL"], default="ALL")
@@ -256,18 +219,10 @@ def main():
     if args.check_gpu:
         print(canonical_json(check_gpu()))
         return 0
-    try:
-        jobs = select_data(args)
-        linked_schemas = (load_linked_schemas(args.schema_linking_json, jobs)
-                          if args.schema_linking_json is not None else None)
-    except (OSError, ValueError) as exc:
-        parser.error(str(exc))
-    if linked_schemas is not None:
-        print(f"Schema linking | {args.schema_linking_json}", flush=True)
+    jobs = select_data(args)
     aliases = list(models) if args.model == "all" else [args.model]
     for source, split, rows, total, schemas, use_evidence in jobs:
-        schema_count = len(schemas) if linked_schemas is None else len(rows)
-        print(f"{source}/{split}: {len(rows)}/{total} preguntas, {schema_count} esquemas, "
+        print(f"{source}/{split}: {len(rows)}/{total} preguntas, {len(schemas)} esquemas, "
               f"evidencia={use_evidence}", flush=True)
     for alias in aliases:
         budget = min(args.context_limit, models[alias]["context"])
@@ -279,11 +234,15 @@ def main():
 
     import torch
 
-    runtime = generation_runtime()
+    runtime = check_gpu()
+    runtime["packages"] = {name: metadata.version(name) for name in (
+        "transformers", "accelerate", "huggingface-hub", "tokenizers", "safetensors",
+        "pandas", "numpy", "pyarrow", "sqlglot",
+    )}
     failed = []
     for alias in aliases:
         try:
-            run_model(alias, models[alias], jobs, args, runtime, linked_schemas=linked_schemas)
+            run_model(alias, models[alias], jobs, args, runtime)
         except (OSError, RuntimeError, ValueError) as exc:
             print(f"{alias} | Falló la corrida | {exc}", file=sys.stderr, flush=True)
             failed.append(alias)

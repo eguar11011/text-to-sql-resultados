@@ -22,11 +22,9 @@ PACKAGE_NAMES = ("torch", "transformers", "accelerate", "bitsandbytes", "hugging
 MANIFEST_KEYS = ("example_id", "db_id", "schema_id")
 
 
-def messages_for(question: str, dialect: str, schema: str, evidence: str | None = None,
-                 *, schema_linking: bool = False):
+def messages_for(question: str, dialect: str, schema: str, evidence: str | None = None):
     dialect_name = {"sqlite": "SQLite", "postgres": "PostgreSQL with PostGIS"}[dialect]
-    schema_heading = "Linked schema" if schema_linking else "Complete schema"
-    user = f"Dialect: {dialect_name}\n\n{schema_heading}:\n{schema}\n\nQuestion:\n{question}"
+    user = f"Dialect: {dialect_name}\n\nComplete schema:\n{schema}\n\nQuestion:\n{question}"
     if evidence:
         user += f"\n\nDataset evidence:\n{evidence}"
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]

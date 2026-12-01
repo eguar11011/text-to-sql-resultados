@@ -1,4 +1,4 @@
-"""Prepare one input per question using the project's original partitions."""
+"""Preparación de las entradas de inferencia a partir de las particiones originales."""
 from __future__ import annotations
 
 import argparse
@@ -9,14 +9,15 @@ from pathlib import Path
 import pandas as pd
 
 from src import config
-from src.data_loader import build_master_dataset, load_master_dataset
-from src.schema_parser import build_schema_catalog, load_schema_catalog, parse_pg_dump_schema
 
 RUN_COLUMNS = ["example_id", "source", "split", "source_split", "db_id",
                "schema_id", "dialect", "question", "evidence", "sql_gold"]
 
 
 def prepare_data(processed: Path, raw: Path):
+    from src.data_loader import build_master_dataset, load_master_dataset
+    from src.schema_parser import build_schema_catalog, load_schema_catalog, parse_pg_dump_schema
+
     master_path = processed / config.MASTER_DATASET_PATH.name
     schemas_path = processed / config.SCHEMAS_PATH.name
     master = (load_master_dataset(master_path) if master_path.is_file()
@@ -52,8 +53,8 @@ def full_schema(schema: dict) -> str:
     if schema["dialect"] == "sqlite":
         return schema["ddl"]
     if schema.get("views") and "view_ddl" not in schema:
-        raise ValueError("El catálogo anterior solo contiene los nombres de vistas de Catastro. "
-                         "Conserva el dump SQL en RAW para recuperar sus definiciones.")
+        raise ValueError("El catálogo contiene los nombres de las vistas de Catastro. Recuperar sus definiciones "
+                         "requiere el volcado SQL en el directorio de datos originales.")
 
     def identifier(name):
         return name if re.fullmatch("[a-z_][a-z0-9_]*", name) else '"' + name.replace('"', '""') + '"'

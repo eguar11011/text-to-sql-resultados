@@ -13,10 +13,5 @@
     "id": "CohereLabs/aya-expanse-8b",
     "revision": "5062468bf9bc0c6035fd64e06274333ec127d980",
     "context": 8192
-  },
-  "llama-instruct": {
-    "id": "meta-llama/Llama-3.1-8B-Instruct",
-    "revision": "0e9e39f249a16976918f6564b8830bc894c89659",
-    "context": 131072
   }
 }

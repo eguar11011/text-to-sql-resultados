@@ -7,8 +7,8 @@ import sys
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from datetime import datetime
+from contextlib import closing, nullcontext
+from functools import partial
 from pathlib import Path
 from statistics import median
 
@@ -27,37 +27,6 @@ MAX_ROWS = 100_000
 TIMEOUT_SECONDS = 10
 SQLITE_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION,
                   sqlite3.SQLITE_RECURSIVE}
-SAME_CONFIG = ("model_id", "revision", "rows_sha256", "selected", "use_evidence",
-               "context_limit", "max_new_tokens", "batch_size", "do_sample", "seed")
-
-
-def read_runs(logs, source, split, model):
-    prefix = f"{source.lower()}_{split}_"
-    baseline_manifests = sorted((ROOT / "resultados_inferencia" / model).glob(f"{prefix}*/manifest.json"))
-    if len(baseline_manifests) != 1:
-        raise ValueError(f"Se esperaba un manifiesto base para {model} {source}/{split}.")
-    baseline = baseline_manifests[0].parent
-    manifest = read_json(baseline / "manifest.json")
-    log = logs / f"{model}.log"
-    if not log.exists():
-        return baseline, manifest, None, None
-    linked = set()
-    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith(f"{model} | {source}/{split} | ") and " | contexto " in line:
-            run_name = Path(line.rsplit(" | ", 1)[-1]).name
-            path = ROOT / "resultados_inferencia_schema_linking" / model / run_name
-            if path.name.startswith(prefix) and (path / "manifest.json").is_file():
-                linked.add(path)
-    if len(linked) > 1:
-        raise ValueError(f"La sesión tiene varias corridas para {model} {source}/{split}.")
-    if not linked:
-        return baseline, manifest, None, None
-    path = linked.pop()
-    linked_manifest = read_json(path / "manifest.json")
-    if linked_manifest.get("schema_mode") != "linked" or any(
-            manifest[key] != linked_manifest[key] for key in SAME_CONFIG):
-        raise ValueError(f"Los manifiestos no permiten emparejar {baseline} y {path}.")
-    return baseline, manifest, path, linked_manifest
 
 
 def parse_query(sql, dialect):
@@ -116,7 +85,18 @@ def compare_rows(predicted, gold, source, ordered):
     return Counter(pred_rows) == Counter(gold_rows)
 
 
-def evaluate_example(task):
+def score_queries(gold, records, source, ordered, execute_query):
+    gold_status, reference = execute_query(gold)
+    results, counts = {}, {}
+    if gold_status == "ok":
+        for sql in dict.fromkeys(record["sql_generated"] for record in records if record["sql_generated"]):
+            status, predicted = execute_query(sql)
+            results[sql] = (status, status == "ok" and compare_rows(predicted, reference, source, ordered))
+            counts[sql] = len(predicted[1]) if predicted is not None else None
+    return gold_status, results, len(reference[1]) if reference is not None else None, counts
+
+
+def evaluate_example(task, postgres=None):
     meta, records, cache = task
     source, dialect, db_id = (meta[key] for key in ("source", "dialect", "db_id"))
     gold = meta["sql_gold"]
@@ -124,19 +104,16 @@ def evaluate_example(task):
     gold_canonical = canonical_query(gold_query, dialect)
     ordered = gold_query is not None and gold_query.args.get("order") is not None
     path = cache / source / f"{db_id}.sqlite"
-    if dialect == "sqlite" and path.is_file():
+    if source == "CATASTRO" and postgres is not None:
+        gold_status, sql_results, reference_count, counts = postgres.run_question(
+            partial(score_queries, gold, records, source, ordered))
+    elif dialect == "sqlite" and path.is_file():
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
             # wta_1 contiene valores TEXT con bytes que no forman UTF-8 válido.
             conn.text_factory = lambda value: value.decode("utf-8", errors="surrogateescape")
             conn.execute("PRAGMA query_only=ON")
             conn.set_authorizer(authorize_read)
-            gold_status, gold_rows = execute(conn, gold)
-            sql_results = {}
-            for record in records:
-                sql = record["sql_generated"]
-                if sql and gold_status == "ok" and sql not in sql_results:
-                    status, rows = execute(conn, sql)
-                    sql_results[sql] = (status, status == "ok" and compare_rows(rows, gold_rows, source, ordered))
+            gold_status, sql_results, _, _ = score_queries(gold, records, source, ordered, partial(execute, conn))
     else:
         gold_status, sql_results = "database_unavailable", {}
 
@@ -144,6 +121,8 @@ def evaluate_example(task):
         sql = record["sql_generated"]
         query = parse_query(sql, dialect)
         canonical = canonical_query(query, dialect)
+        if source == "CATASTRO" and postgres is not None:
+            record.update(reference_rows=reference_count, prediction_rows=counts.get(sql))
         record.update(
             sql_present=bool(sql),
             parse_ok=query is not None,
@@ -156,74 +135,105 @@ def evaluate_example(task):
     return records
 
 
-def summarize(model, source, split, scope, schema, expected, records, run_id=None):
+def summarize(manifest, records):
     flags = ("sql_present", "parse_ok", "exact_text", "exact_normalized", "execution_correct")
     eligible = sum(record["execution_correct"] is not None for record in records)
     return {
-        "model": model, "source": source, "split": split, "scope": scope, "schema": schema,
-        "expected": expected, "recorded": len(records),
+        "model": manifest["model_alias"], "source": manifest["source"], "split": manifest["split"],
+        "expected": len(manifest["selected"]), "recorded": len(records),
         **{key: sum(record[key] is True for record in records) for key in flags},
         "excluded_context": sum(record["status"] == "excluded_context_length" for record in records),
         "execution_eligible": eligible,
         "execution_ok": sum(record["prediction_execution"] == "ok" for record in records),
         "input_tokens_median": median([r["input_tokens"] for r in records]) if records else None,
-        "run_id": run_id,
+        "run_id": manifest["run_id"],
     }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--linked-logs", type=Path, required=True,
-                        help="Directorio de logs de la sesión de inferencia con esquema reducido.")
+    parser.add_argument("--predictions", type=Path, default=ROOT / "resultados_inferencia",
+                        help="Directorio de corridas organizado por modelo y partición.")
+    parser.add_argument("--master", type=Path, default=ROOT / "master_dataset.parquet",
+                        help="Maestro con las consultas de referencia.")
     parser.add_argument("--databases", type=Path, default=Path.home() / ".cache" / "text-to-sql-evaluacion",
                         help="Carpeta con archivos SPIDER/<db_id>.sqlite y BIRD/<db_id>.sqlite.")
-    parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent)
+    parser.add_argument("--output", type=Path, default=ROOT / "pruebas_inferencia" / "evaluacion",
+                        help="Directorio de salida para metricas.csv y detalle.csv.")
+    parser.add_argument("--dataset", type=str.upper, choices=["ALL", *(s for s, _ in PARTITIONS)], default="ALL")
+    parser.add_argument("--catastro-postgres", action="store_true",
+                        help="Evalúa Catastro en la conexión PostgreSQL configurada mediante las variables de libpq.")
+    parser.add_argument("--schemas", type=Path, default=ROOT / "schemas.json",
+                        help="Catálogo con las relaciones del esquema de Catastro.")
     args = parser.parse_args()
+    if args.catastro_postgres and args.dataset not in ("ALL", "CATASTRO"):
+        parser.error("--catastro-postgres requiere el conjunto CATASTRO o ALL.")
 
-    captured_at = datetime.now().astimezone().isoformat(timespec="seconds")
-    master = pd.read_parquet(ROOT / "master_dataset.parquet").set_index("example_id", verify_integrity=True)
+    master = pd.read_parquet(args.master).set_index("example_id")
+    if not master.index.is_unique:
+        raise ValueError("El maestro requiere un example_id único por pregunta.")
     questions = master[["source", "split", "db_id", "schema_id", "dialect", "sql_gold"]].to_dict("index")
-    runs, by_example = {}, defaultdict(list)
+    manifests, by_example = [], defaultdict(list)
     for source, split in PARTITIONS:
+        if args.dataset not in ("ALL", source):
+            continue
         for model in MODELS:
-            base_path, base_manifest, linked_path, linked_manifest = read_runs(args.linked_logs, source, split, model)
-            for schema, path, manifest in (("complete", base_path, base_manifest), ("linked", linked_path, linked_manifest)):
-                records = prediction_records(path, manifest) if path is not None else {}
-                for example_id, record in records.items():
+            pattern = f"{source.lower()}_{split}_*/manifest.json"
+            for path in sorted((args.predictions / model).glob(pattern)):
+                manifest = read_json(path)
+                if (manifest["model_alias"], manifest["source"], manifest["split"]) != (model, source, split):
+                    raise ValueError(f"El manifiesto no corresponde con la carpeta de la corrida: {path}")
+                run_dir = f"{source.lower()}_{split}_{manifest['run_id'][:16]}"
+                if path.parent.name != run_dir or manifest.get("schema_mode", "complete") not in ("complete", "full"):
+                    raise ValueError(f"Se esperaba una corrida con esquema completo en {path}")
+                manifests.append(manifest)
+                for example_id, record in prediction_records(path.parent, manifest).items():
                     reference = questions[example_id]
                     if any(record[key] != reference[key] for key in ("source", "split", "db_id", "schema_id", "dialect")):
                         raise ValueError(f"Predicción incompatible con el maestro: {example_id}")
-                    by_example[example_id].append({**record, "model": model, "schema": schema})
-                runs[source, split, model, schema] = (len(base_manifest["selected"]), manifest["run_id"] if manifest else None)
+                    by_example[example_id].append({**record, "model": model})
+    if not manifests:
+        parser.error(f"No se encontraron manifiestos de inferencia en {args.predictions}.")
 
-    tasks = ((questions[example_id], records, args.databases.resolve()) for example_id, records in by_example.items())
+    databases = args.databases.resolve()
+    selected_questions = (questions[example_id] for example_id in by_example)
+    sqlite_files = {databases / question["source"] / f"{question['db_id']}.sqlite"
+                    for question in selected_questions if question["dialect"] == "sqlite"}
+    if sqlite_files:
+        available = sum(path.is_file() for path in sqlite_files)
+        print(f"Bases SQLite disponibles para evaluar por ejecución: {available}/{len(sqlite_files)} en {databases}.",
+              flush=True)
+    tasks = ((questions[example_id], records, databases) for example_id, records in by_example.items())
     detail = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for index, records in enumerate(pool.map(evaluate_example, tasks), 1):
+    backend = nullcontext()
+    if args.catastro_postgres:
+        from catastro_postgres import PostgresCatastro
+
+        ids = {questions[k]["schema_id"] for k in by_example if questions[k]["source"] == "CATASTRO"}
+        if len(ids) != 1:
+            parser.error("La evaluación PostgreSQL requiere predicciones de un único esquema Catastro.")
+        backend = PostgresCatastro(read_json(args.schemas)[ids.pop()], TIMEOUT_SECONDS, MAX_ROWS)
+    with backend as postgres, ThreadPoolExecutor(max_workers=1 if postgres else 4) as pool:
+        for index, records in enumerate(pool.map(partial(evaluate_example, postgres=postgres), tasks), 1):
             detail.extend(records)
-            if index % 500 == 0:
+            if index % (10 if postgres else 500) == 0:
                 print(f"{index}/{len(by_example)} preguntas evaluadas", flush=True)
 
-    by_run = defaultdict(dict)
+    by_run = defaultdict(list)
     for row in detail:
-        by_run[row["source"], row["split"], row["model"], row["schema"]][row["example_id"]] = row
-    summaries = []
-    for source, split in PARTITIONS:
-        for model in MODELS:
-            base = by_run[source, split, model, "complete"]
-            linked = by_run[source, split, model, "linked"]
-            paired = sorted(base.keys() & linked.keys())
-            for schema, records in (("complete", base), ("linked", linked)):
-                expected, run_id = runs[source, split, model, schema]
-                summaries.append(summarize(model, source, split, "all_recorded", schema, expected, list(records.values()), run_id))
-                summaries.append(summarize(model, source, split, "paired", schema, len(paired), [records[key] for key in paired], run_id))
+        by_run[row["run_id"]].append(row)
+    summaries = [summarize(manifest, by_run[manifest["run_id"]]) for manifest in manifests]
 
-    fields = ("source", "split", "db_id", "example_id", "model", "schema", "run_id", "status",
+    fields = ("source", "split", "db_id", "example_id", "model", "run_id", "status",
               "input_tokens", "output_tokens", "generation_seconds", "sql_present", "parse_ok", "exact_text",
               "exact_normalized", "reference_execution", "prediction_execution", "execution_correct")
-    scores = pd.DataFrame(detail, columns=fields).sort_values(["source", "model", "example_id", "schema"])
-    write_text(args.output / "metricas.csv", pd.DataFrame(summaries).assign(captured_at=captured_at).to_csv(index=False))
-    write_text(args.output / "detalle.csv", scores.to_csv(index=False))
+    if args.catastro_postgres:
+        fields += ("reference_rows", "prediction_rows")
+    scores = pd.DataFrame(detail, columns=fields).sort_values(["source", "model", "example_id", "run_id"])
+    if args.catastro_postgres:
+        scores = scores.astype({"reference_rows": "Int64", "prediction_rows": "Int64"})
+    write_text(args.output / "metricas.csv", pd.DataFrame(summaries).to_csv(index=False, lineterminator="\n"))
+    write_text(args.output / "detalle.csv", scores.to_csv(index=False, lineterminator="\n"))
     print(f"{len(detail)} registros en {args.output.resolve()}", flush=True)
 
 

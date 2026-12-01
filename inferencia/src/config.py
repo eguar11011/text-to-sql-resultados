@@ -22,26 +22,14 @@ CATASTRO_RAW_DIR: Path = RAW_DIR / "catastro_data"
 
 DATA_DIR: Path = PROJECT_ROOT / "data"
 PROCESSED_DIR: Path = DATA_DIR / "processed"
-ANNOTATIONS_DIR: Path = DATA_DIR / "annotations"
-SCHEMA_LINKING_DIR: Path = DATA_DIR / "schema_linking"
-TEXT_TO_SQL_DIR: Path = DATA_DIR / "text_to_sql"
 
 OUTPUTS_DIR: Path = PROJECT_ROOT / "outputs"
-STATISTICS_DIR: Path = OUTPUTS_DIR / "statistics"
-QUALITY_DIR: Path = OUTPUTS_DIR / "quality_reports"
 LOGS_DIR: Path = OUTPUTS_DIR / "logs"
 
 # Archivos de salida principales
 MASTER_DATASET_PATH: Path = PROCESSED_DIR / "master_dataset.parquet"
 SCHEMAS_PATH: Path = PROCESSED_DIR / "schemas.json"
-SQL_ANALYSIS_PATH: Path = PROCESSED_DIR / "sql_analysis.parquet"
 BIRD_SPLIT_PATH: Path = PROCESSED_DIR / "bird_db_split.json"
-
-ANNOTATION_PATHS: dict[str, Path] = {
-    "SPIDER": ANNOTATIONS_DIR / "spider_annotations.parquet",
-    "BIRD": ANNOTATIONS_DIR / "bird_annotations.parquet",
-    "CATASTRO": ANNOTATIONS_DIR / "catastro_annotations.parquet",
-}
 
 # Archivos originales (verificados en la inspección inicial)
 SPIDER_FILES: dict[str, Path] = {
@@ -94,23 +82,6 @@ DIALECTS: dict[str, str] = {
 CATASTRO_DB_ID: str = "catastro_unidad_intervencion_18"
 CATASTRO_PG_SCHEMA: str = "unidad_intervencion_18"
 
-ROLE_LABELS: list[str] = [
-    "SELECT",
-    "WHERE",
-    "JOIN",
-    "FROM",
-    "GROUP_BY",
-    "HAVING",
-    "ORDER_BY",
-]
-
-ANNOTATION_STATUS: tuple[str, ...] = (
-    "automatic",
-    "manual_review",
-    "validated",
-    "unresolved",
-)
-
 # Columnas del dataset maestro (orden canónico)
 MASTER_COLUMNS: list[str] = [
     "example_id",
@@ -134,15 +105,7 @@ MASTER_COLUMNS: list[str] = [
 
 def ensure_directories() -> None:
     """Crea las carpetas de salida si no existen (nunca toca ``raw/``)."""
-    for d in (
-        PROCESSED_DIR,
-        ANNOTATIONS_DIR,
-        SCHEMA_LINKING_DIR,
-        TEXT_TO_SQL_DIR,
-        STATISTICS_DIR,
-        QUALITY_DIR,
-        LOGS_DIR,
-    ):
+    for d in (PROCESSED_DIR, LOGS_DIR):
         d.mkdir(parents=True, exist_ok=True)
 
 
