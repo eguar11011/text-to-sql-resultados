@@ -1,16 +1,28 @@
-# Resultados Text-to-SQL con esquemas completos y reducidos
+# Inferencia y evaluación Text-to-SQL
 
-Evaluación de Qwen2.5-Coder-7B-Instruct, Qwen2.5-7B-Instruct y Aya Expanse 8B sobre Spider y BIRD en validación y Catastro en transferencia. Cada escenario registró 7.944 resultados. En el escenario con esquema completo, 80 registros de Aya Expanse en Catastro corresponden a exclusiones por contexto.
+La carpeta [inferencia](inferencia/) reúne el código, los insumos, los registros y los resultados de las corridas con esquema completo y reducido. El [notebook de metodología](inferencia/metodologia_inferencia.ipynb) documenta la máquina, los modelos, los scripts y los comandos utilizados.
 
-| Artefacto | Contenido |
+| Contenido | Ubicación |
 | --- | --- |
-| [Informe final en Word](evaluacion_text_to_sql/informe.docx) | Procesamiento, entrenamiento de mBERT, selección de tablas y columnas y comparación de calidad del SQL. |
-| [Métricas agregadas](evaluacion_text_to_sql/metricas.csv) | Cobertura, parseo, coincidencia con la referencia, exactitud por ejecución y tokens de entrada. |
-| [Detalle por consulta](evaluacion_text_to_sql/detalle.csv) | Indicadores por pregunta, modelo y escenario, con identificadores de corrida. |
-| [Resultados con esquema completo](resultados_inferencia/) | Consultas y manifiestos por modelo y partición. |
-| [Resultados con esquema reducido](resultados_inferencia_schema_linking/) | Consultas y manifiestos de las corridas completas con DDL reducido. |
-| [Schema linking](schema_linking/resultados/) | Notebook, métricas de selección, predicciones por partición y DDL exportado con y sin comentarios de roles. |
+| Notebooks para preparar y ejecutar la inferencia | [notebooks/ejecucion](inferencia/notebooks/ejecucion/) |
+| Análisis de predicciones, comparación de escenarios y análisis de mBERT | [notebooks/analisis](inferencia/notebooks/analisis/) |
+| Predicciones y manifiestos con esquema completo | [resultados_inferencia](inferencia/resultados_inferencia/) |
+| Predicciones y manifiestos con esquema reducido | [resultados_inferencia_schema_linking](inferencia/resultados_inferencia_schema_linking/) |
+| Esquemas exportados y predicciones del selector mBERT | [schema_linking/resultados](inferencia/schema_linking/resultados/) |
+| Informe en Word, métricas, detalle por consulta y scripts de evaluación | [evaluacion_text_to_sql](inferencia/evaluacion_text_to_sql/) |
+| Lanzador y registros de las corridas | [registros](inferencia/registros/) |
+| Código de inferencia tal como se usó en cada escenario | [Esquema completo](inferencia/versiones/esquema_completo/inferir.py) · [Esquema reducido](inferencia/inferir.py) |
 
-La exactitud por ejecución se midió en las bases públicas SQLite de Spider y BIRD. Para Catastro se calcularon métricas estáticas. El informe documenta los criterios de comparación y explica cómo interpretar los denominadores.
+Qwen2.5-Coder-7B-Instruct, Qwen2.5-7B-Instruct y Aya Expanse 8B procesaron Spider y BIRD en validación y Catastro en transferencia. Cada escenario guarda 7.944 registros. Con esquema completo, 80 registros de Aya Expanse en Catastro corresponden a exclusiones por longitud de contexto.
 
-El [notebook del baseline](resultados_inferencia.ipynb) conserva sus tablas y figuras. Los insumos de la evaluación y los scripts de inferencia están en el [proyecto de origen](https://github.com/eguar11011/datos-to-server-use).
+## Abrir los notebooks y revisar los resultados
+
+Los notebooks de metodología y análisis tienen sus salidas guardadas. Para volver a ejecutarlos en Jupyter, instala las dependencias desde la carpeta `inferencia/`.
+
+~~~bash
+python -m pip install -r requirements.txt matplotlib jupyterlab
+~~~
+
+Para generar SQL, usa un entorno con PyTorch y CUDA compatibles con la GPU, y acceso a las revisiones de Hugging Face indicadas en [modelos.json](inferencia/modelos.json). Los comandos del notebook de metodología guardan las nuevas corridas en `pruebas_inferencia/`.
+
+La evaluación por ejecución requiere los archivos SQLite de Spider y BIRD, organizados como `SPIDER/<db_id>.sqlite` y `BIRD/<db_id>.sqlite`. La evaluación estática de Catastro ya está guardada en los CSV. La generación del informe en Word usa Pandoc. [Informe final](inferencia/evaluacion_text_to_sql/informe.docx)

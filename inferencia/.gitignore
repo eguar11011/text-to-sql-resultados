@@ -1,0 +1,5 @@
+/pruebas_inferencia/
+outputs/
+.ipynb_checkpoints/
+__pycache__/
+.inferencia.lock
